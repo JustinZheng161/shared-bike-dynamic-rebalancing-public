@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.csv
+*.zip
+*.json
+*.png
+*.svg
+*.docx
+*.pdf
+outputs/
+data/
+private/
