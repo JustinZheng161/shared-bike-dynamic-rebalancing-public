@@ -6,7 +6,7 @@ The complete research archive is maintained separately in a private repository. 
 
 ## Included utilities
 
-`src/optimization_patches.py` provides a reusable cached HiGHS MILP structure and a vectorized lag/rolling-feature constructor. Both functions accept caller-supplied station geometry and data objects; they do not download or embed project data.
+`src/optimization_patches.py` provides a reusable cached HiGHS MILP structure and a vectorized lag/rolling-feature constructor. `src/subnetwork-selection.py` provides data-free utilities for ranking station incidence and reporting a caller-chosen threshold. These functions accept caller-supplied station geometry and data objects; they do not download or embed project data.
 
 ## Privacy boundary
 
@@ -14,4 +14,4 @@ Do not add CSV, ZIP, JSON station feeds, PNG/SVG figures, DOCX/PDF manuscripts, 
 
 ## License
 
-The included code is released under the MIT License. The manuscript, research data, derived outputs, and figures are not covered by this public release.
+The included code is released under the MIT License. The manuscript, research data, derived outputs, figures, reviewer materials, and private configurations are not covered by this public release.
