@@ -63,6 +63,38 @@ class UtilityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "valid timestamps"):
             build_vectorized_features(flow)
 
+    def test_fixed_interval_validates_elapsed_spacing_per_group(self):
+        flow = self.panel()
+        flow["time_block"] = ["2026-01-01 10:00", "2026-02-01 17:00", "2026-01-01 02:00",
+                              "2026-01-01 01:00", "2026-01-01 00:00"]
+        strict, names = build_vectorized_features(flow, expected_interval="1h")
+        default, default_names = build_vectorized_features(flow)
+        pd.testing.assert_frame_equal(strict, default)
+        self.assertEqual(names, default_names)
+        self.assertEqual(strict["departures_lag1"].to_list(), [0, 0, 3, 5, 0])
+        for bad_time in ("2026-01-01 03:00", "2026-01-01 01:30"):
+            with self.subTest(bad_time=bad_time):
+                off_cadence = flow.assign(time_block=flow["time_block"].replace(
+                    "2026-01-01 02:00", bad_time))
+                self.assertEqual(build_vectorized_features(off_cadence)[0]["departures_lag1"]
+                                 .to_list(), [0, 0, 3, 5, 0])
+                with self.assertRaisesRegex(ValueError, "1 spacing mismatch"):
+                    build_vectorized_features(off_cadence, expected_interval="1h")
+
+    def test_fixed_interval_with_dst_uses_elapsed_not_wall_time(self):
+        flow = self.panel().iloc[2:].copy()
+        flow["time_block"] = pd.date_range("2026-03-08 01:00", periods=3,
+                                          freq="1h", tz="America/New_York")
+        flow["source_month"] = "Mar"
+        out, _ = build_vectorized_features(flow, expected_interval=pd.Timedelta(hours=1))
+        self.assertEqual(out["time_block"].dt.hour.to_list(), [1, 3, 4])
+        self.assertEqual(out["departures_lag1"].to_list(), [0, 11, 5])
+
+    def test_fixed_interval_rejects_invalid_duration(self):
+        for step in (False, 3600, "0h", "-1h", "1M", "NaT", "not a duration"):
+            with self.subTest(step=step), self.assertRaisesRegex(ValueError, "positive fixed"):
+                build_vectorized_features(self.panel(), expected_interval=step)
+
     def test_milp_cutoffs_and_capacity(self):
         ids = ["A", "B", "C"]
         distances = {("A","B"):2, ("A","C"):5, ("B","A"):2,
