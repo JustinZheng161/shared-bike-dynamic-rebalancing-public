@@ -4,6 +4,7 @@ This public module contains no project data or project-specific results.
 """
 from __future__ import annotations
 from dataclasses import dataclass
+from numbers import Integral
 import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix, lil_matrix, vstack
@@ -27,10 +28,24 @@ class CachedMILP:
     def __post_init__(self):
         self.ids = list(self.station_ids)
         self.n = len(self.ids)
+        if not self.n or len(set(self.ids)) != self.n:
+            raise ValueError("station_ids must contain at least one unique station")
+        for name in ("vehicle_cap", "n_vehicles"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, Integral) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer")
+        self.emission_factor = _nonnegative_scalar(self.emission_factor, "emission_factor")
         self.pos = {s: i for i, s in enumerate(self.ids)}
-        self.pairs = np.array([(i, j) for i in range(self.n) for j in range(self.n) if i != j], dtype=int)
+        self.pairs = np.array([(i, j) for i in range(self.n) for j in range(self.n) if i != j],
+                              dtype=int).reshape(-1, 2)
         self.m = len(self.pairs)
-        self.distance = np.array([self.distance_matrix[(self.ids[i], self.ids[j])] for i, j in self.pairs], dtype=float)
+        try:
+            self.distance = np.array([self.distance_matrix[(self.ids[i], self.ids[j])]
+                                      for i, j in self.pairs], dtype=float)
+        except KeyError as exc:
+            raise ValueError(f"missing distance for station pair {exc.args[0]!r}") from exc
+        if not np.isfinite(self.distance).all() or (self.distance < 0).any():
+            raise ValueError("distances must be finite and nonnegative")
         A = lil_matrix((2 * self.n + 1, self.m + self.n), dtype=float)
         for k, (i, j) in enumerate(self.pairs):
             A[j, k] = 1.0
@@ -44,10 +59,11 @@ class CachedMILP:
         self.ub_template[2 * self.n] = self.vehicle_cap * self.n_vehicles
 
     def solve(self, need, supply, carbon_budget=None, carbon_weight=1.0):
-        need = np.asarray(need, dtype=float)
-        supply = np.asarray(supply, dtype=float)
-        if len(need) != self.n or len(supply) != self.n:
-            raise ValueError("need and supply must match station_ids")
+        need = _counts(need, self.n, "need")
+        supply = _counts(supply, self.n, "supply")
+        carbon_weight = _nonnegative_scalar(carbon_weight, "carbon_weight")
+        if carbon_budget is not None:
+            carbon_budget = _nonnegative_scalar(carbon_budget, "carbon_budget")
         c = np.r_[self.distance * self.emission_factor * carbon_weight + 0.001 * self.distance,
                    np.full(self.n, 100.0)]
         lb = self.lb_template.copy(); ub = self.ub_template.copy()
@@ -67,17 +83,54 @@ class CachedMILP:
         moves = [(self.ids[i], self.ids[j], int(v)) for (i, j), v in zip(self.pairs, q) if v > 0]
         return moves, result
 
+def _nonnegative_scalar(value, name):
+    try:
+        value = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{name} must be finite and nonnegative") from exc
+    if not np.isfinite(value) or value < 0:
+        raise ValueError(f"{name} must be finite and nonnegative")
+    return value
+
+
+def _counts(values, n, name):
+    values = np.asarray(values, dtype=float)
+    if (values.shape != (n,) or not np.isfinite(values).all()
+            or (values < 0).any() or (values >= 2**53).any()
+            or not np.equal(values, np.rint(values)).all()):
+        raise ValueError(f"{name} must match station_ids and contain nonnegative integer counts")
+    return values
+
+
 def build_vectorized_features(flow: pd.DataFrame):
-    """Build chronological lag and rolling features without row-wise iteration."""
-    x = flow.sort_values(['station_id', 'source_month', 'time_block']).copy()
-    group = x.groupby(['station_id', 'source_month'], sort=False)
+    """Build prior-row lags after parsing timestamps within each station-month."""
+    # Parse timestamps before sorting; input strings do not always sort chronologically.
+    group_keys = ["station_id", "source_month"]
+    if flow[group_keys].isna().any().any():
+        raise ValueError("station_id and source_month must be present")
+    x = flow.copy()
+    timestamp = object()  # Can't collide with any caller's named columns.
+    try:
+        x[timestamp] = pd.to_datetime(x["time_block"], format="mixed")
+        # Mixed timezone offsets cannot be ordered while preserving local day/month.
+        if not pd.api.types.is_datetime64_any_dtype(x[timestamp]):
+            raise ValueError("mixed timezone offsets")
+        if x[timestamp].isna().any():
+            raise ValueError("missing time_block")
+    except (AttributeError, ValueError) as exc:
+        raise ValueError("time_block must contain valid timestamps on a common time basis") from exc
+    order = [*group_keys, timestamp]
+    if x.duplicated(order).any():
+        raise ValueError("time_block must be unique within each station and source_month")
+    x = x.sort_values(order)
+    group = x.groupby(group_keys, sort=False, observed=True)
     for col in ['departures', 'arrivals']:
         x[f'{col}_lag1'] = group[col].shift(1)
         x[f'{col}_lag2'] = group[col].shift(2)
         x[f'{col}_lag24'] = group[col].shift(24)
         x[f'{col}_roll3'] = group[col].transform(lambda s: s.shift(1).rolling(3, min_periods=1).mean())
         x[f'{col}_roll24'] = group[col].transform(lambda s: s.shift(1).rolling(24, min_periods=1).mean())
-    dt = pd.to_datetime(x['time_block'])
+    dt = x.pop(timestamp)
     x['month'] = dt.dt.month
     x['day'] = dt.dt.day
     x['weekofyear'] = dt.dt.isocalendar().week.astype('int16')

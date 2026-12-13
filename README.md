@@ -8,6 +8,23 @@ The complete research archive is maintained separately in a private repository. 
 
 `src/optimization_patches.py` provides a reusable cached HiGHS MILP structure and a vectorized lag/rolling-feature constructor. `src/subnetwork-selection.py` provides data-free utilities for ranking station incidence and reporting a caller-chosen threshold. These functions accept caller-supplied station geometry and data objects; they do not download or embed project data.
 
+## Validate the public utilities
+
+Install the dependencies in `requirements.txt`, then run:
+
+```sh
+python -m unittest discover -s tests -v
+```
+
+These tests exercise small in-memory examples only. In the panel utility, `time_block`
+must parse on one common time basis and be unique per station and source month. Lag
+numbers count prior rows in sorted time order, not elapsed clock units. The station
+ranking breaks incidence ties by increasing station ID; pass large IDs as integers or
+integer strings, not floating point. The dispatch utility takes nonnegative integer
+need and supply counts, and nonnegative distances and carbon parameters. `capacities`
+is retained in its existing constructor for callers; the model uses the supplied
+need, supply, vehicle capacity and optional carbon budget as constraints.
+
 ## Privacy boundary
 
 Do not add CSV, ZIP, JSON station feeds, PNG/SVG figures, DOCX/PDF manuscripts, reviewer files, experiment outputs, or private configuration to this repository. Use the private research archive for those materials.
