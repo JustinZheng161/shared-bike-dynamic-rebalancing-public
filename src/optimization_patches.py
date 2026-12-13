@@ -4,6 +4,7 @@ This public module contains no project data or project-specific results.
 """
 from __future__ import annotations
 from dataclasses import dataclass
+from datetime import timedelta
 from numbers import Integral
 import numpy as np
 import pandas as pd
@@ -102,8 +103,26 @@ def _counts(values, n, name):
     return values
 
 
-def build_vectorized_features(flow: pd.DataFrame):
-    """Build prior-row lags after parsing timestamps within each station-month."""
+def _fixed_step(value):
+    if not isinstance(value, (str, timedelta, pd.Timedelta)):
+        raise ValueError("expected_interval must be a positive fixed duration, e.g. '1h'")
+    try:
+        step = pd.Timedelta(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("expected_interval must be a positive fixed duration, e.g. '1h'") from exc
+    if pd.isna(step) or step <= pd.Timedelta(0):
+        raise ValueError("expected_interval must be a positive fixed duration, e.g. '1h'")
+    return step
+
+
+def build_vectorized_features(flow: pd.DataFrame, *, expected_interval=None):
+    """Build prior-row lags within each station-month.
+
+    Supply a positive fixed ``expected_interval`` to reject gaps and off-cadence
+    observations instead of treating the preceding recorded row as the previous
+    time slot. No input rows are added or imputed.
+    """
+    step = None if expected_interval is None else _fixed_step(expected_interval)
     # Parse timestamps before sorting; input strings do not always sort chronologically.
     group_keys = ["station_id", "source_month"]
     if flow[group_keys].isna().any().any():
@@ -124,6 +143,14 @@ def build_vectorized_features(flow: pd.DataFrame):
         raise ValueError("time_block must be unique within each station and source_month")
     x = x.sort_values(order)
     group = x.groupby(group_keys, sort=False, observed=True)
+    if step is not None:
+        # Within-group elapsed time, not the apparent wall-clock difference at DST.
+        elapsed = group[timestamp].diff()
+        out_of_step = elapsed.notna() & elapsed.ne(step)
+        n_breaks = int(out_of_step.sum())
+        if n_breaks:
+            raise ValueError(f"expected_interval {step}: {n_breaks} spacing mismatch(es) "
+                             "within station/source_month groups")
     for col in ['departures', 'arrivals']:
         x[f'{col}_lag1'] = group[col].shift(1)
         x[f'{col}_lag2'] = group[col].shift(2)

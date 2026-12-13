@@ -18,8 +18,13 @@ python -m unittest discover -s tests -v
 
 These tests exercise small in-memory examples only. In the panel utility, `time_block`
 must parse on one common time basis and be unique per station and source month. Lag
-numbers count prior rows in sorted time order, not elapsed clock units. The station
-ranking breaks incidence ties by increasing station ID; pass large IDs as integers or
+numbers count prior rows in sorted time order by default. For a feed expected to
+have one row per hour, call `build_vectorized_features(flow, expected_interval="1h")`.
+The optional check rejects unequal spacing between consecutive observations in the
+same station/month panel. It does not insert observations, require clock-hour
+alignment, or validate the panels' start/end coverage. Intervals are elapsed
+durations, so use timezone-aware timestamps when a local clock changes.
+The station ranking breaks incidence ties by increasing station ID; pass large IDs as integers or
 integer strings, not floating point. The dispatch utility takes nonnegative integer
 need and supply counts, and nonnegative distances and carbon parameters. `capacities`
 is retained in its existing constructor for callers; the model uses the supplied
